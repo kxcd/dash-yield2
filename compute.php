@@ -76,6 +76,9 @@ $JSON["generated"]["readable"] = date("Y-m-d H:i:s", $now);
 
 $JSON["lastPrices"] = [];
 
+if (!is_dir("cache") && !@mkdir("cache", 0775) && !is_dir("cache"))
+	error_log("Dash Yield: cannot create cache/");
+
 // Determine if an update is needed or if lastPrices.json is missing
 $file_exists = file_exists("cache/lastPrices.json");
 $needs_initial_fetch = !$file_exists;
@@ -117,48 +120,43 @@ if ($needs_price_update) {
 
 // Exchange rates update (Frankfurter.dev) if missing or outdated
 $needs_exchange_update = false;
-if (!isset($JSON["lastPrices"]["conversion_rates"]) || !isset($JSON["lastPrices"]["conversion_rates"]["time"]["timestamp"]) || ($now - $JSON["lastPrices"]["conversion_rates"]["time"]["timestamp"]) > ($hoursExchangeRate * 60 * 60)) {
+$rates = $JSON["lastPrices"]["conversion_rates"] ?? [];
+$rates_age = $now - ($rates["time"]["timestamp"] ?? 0);
+$since_attempt = $now - ($rates["last_attempt"] ?? 0);
+// Refresh when outdated, but wait 5 minutes after an attempt before trying again
+if ($rates_age > ($hoursExchangeRate * 60 * 60) && $since_attempt > 300) {
 	$needs_exchange_update = true;
 }
 if ($needs_exchange_update) {
-	$JSON["lastPrices"]["conversion_rates"] = [
-		"source" => "Frankfurter.dev",
-		"time" => [
-			"timestamp" => $now,
-			"readable" => date("Y-m-d H:i:s", $now)
-		]
-	];
+	$rates["source"] = "Frankfurter.dev";
+	$rates["last_attempt"] = $now;
+	$rates["status"] = [];
 	$exch_rate_dates = array("now" => $now, "one-year-ago" => ($now - (365 * 24 * 60 * 60)));
+	$succeeded = 0;
 	foreach ($exch_rate_dates as $datename => $datestamp) {
 		try {
-			if ($datename == "one-year-ago")
-				$data_exch_get = "&date=" . date("Y-m-d", $datestamp);
-			else
-				$data_exch_get = "";
+			$data_exch_get = ($datename == "one-year-ago") ? "&date=" . date("Y-m-d", $datestamp) : "";
 			$data_exch = http_get_json("https://api.frankfurter.dev/v2/rates?base=USD" . $data_exch_get);
-			if (is_array($data_exch) and !empty($data_exch)) {
-				$JSON["lastPrices"]["conversion_rates"][$datename] = [
-					"time" => [
-						"timestamp" => $datestamp,
-						"readable" => date("Y-m-d H:i:s", $datestamp)
-					]
-				];
-				$JSON["lastPrices"]["conversion_rates"][$datename]["USD"] = 1;
-				foreach ($data_exch as $row) { // Harvest exchange rates for followed fiat currencies
-					if (in_array($row["quote"], array_keys($fiatcurrencies)))
-						$JSON["lastPrices"]["conversion_rates"][$datename][$row["quote"]] = (float)$row["rate"];
-				}			
-				foreach (array_keys($fiatcurrencies) as $f) { // Check if some followed fiat are missing
-					if (!isset($JSON["lastPrices"]["conversion_rates"][$datename][$f])) {
-						$JSON["lastPrices"]["conversion_rates"][$datename]["status"][] = "Warning: missing rate for " . $f;
-					}
-				}
-				$JSON["lastPrices"]["conversion_rates"][$datename]["status"][] = "Conversion rates refreshed";
+			$fresh = ["time" => ["timestamp" => $datestamp, "readable" => date("Y-m-d H:i:s", $datestamp)], "USD" => 1];
+			foreach ($data_exch as $row) { // Harvest exchange rates for followed fiat currencies
+				if (isset($row["quote"], $row["rate"]) && isset($fiatcurrencies[$row["quote"]]))
+					$fresh[$row["quote"]] = (float)$row["rate"];
 			}
+			if (count($fresh) <= 2) // only "time" and "USD": nothing usable
+				throw new Exception("no rates in response");
+			foreach (array_keys($fiatcurrencies) as $f) {
+				if (!isset($fresh[$f]))
+					$rates["status"][] = "Warning: missing rate for " . $f . " (" . $datename . ")";
+			}
+			$rates[$datename] = $fresh; // only replaced on success
+			$succeeded++;
 		} catch (Exception $e) {
-			$JSON["lastPrices"]["conversion_rates"][$datename]["status"][] = "Exchange update failed: " . $e->getMessage();
+			$rates["status"][] = "Exchange update failed (" . $datename . "): " . $e->getMessage();
 		}
 	}
+	if ($succeeded === count($exch_rate_dates))
+		$rates["time"] = ["timestamp" => $now, "readable" => date("Y-m-d H:i:s", $now)];
+	$JSON["lastPrices"]["conversion_rates"] = $rates;
 }
 
 // Saving lastPrices.json 
@@ -178,22 +176,29 @@ $nbblocs = (int) dash_rpc('getblockcount');
 // The JSON structure in the line below is to prepare a possible APY history in the JSON results, somehow, I don't know when nor why - just to get ready
 $JSON["APY"][$now] = getMnApy((int) $MNcount["detailed"]["evo"]["enabled"], (int) $MNcount["detailed"]["regular"]["enabled"], getMnReward($nbblocs));
 
-// saved in the history of both ROIs (APYs) ======
-if (file_exists("cache/APYhistory.json") and is_numeric($JSON["APY"][$now]["MN"]) and is_numeric($JSON["APY"][$now]["Evo"])) {
-	$handle = fopen("cache/APYhistory.json", "r+");
-	if (!$handle) {
-		echo "ERROR: history file access impossible";
-	} else {
-		$contenu = fread($handle, filesize("cache/APYhistory.json"));
-		if (!$contenu) {
-			echo "ERROR: history reading impossible";
+// saved in the history of both ROIs (APYs), at most once a day ======
+$historiqueAPY = [];
+$handle = @fopen("cache/APYhistory.json", "c+"); // creates the file if missing
+if (!$handle) {
+	error_log("Dash Yield: history file access impossible");
+} else {
+	if (flock($handle, LOCK_EX)) {
+		$contenu = stream_get_contents($handle);
+		$decoded = ($contenu === "") ? [] : json_decode($contenu, true);
+		if (!is_array($decoded)) {
+			error_log("Dash Yield: history file corrupted, left untouched");
 		} else {
-			$historiqueAPY = json_decode($contenu, TRUE);
-			array_push($historiqueAPY, array($now, $JSON["APY"][$now]["MN"], $JSON["APY"][$now]["Evo"]));
-			fseek($handle, 0);
-			if (!fwrite($handle, json_encode($historiqueAPY)))
-				echo "ERROR: history recording impossible";
+			$historiqueAPY = $decoded;
+			$last = $historiqueAPY ? max(array_column($historiqueAPY, 0)) : 0;
+			if ($now - $last >= 24 * 60 * 60) {
+				$historiqueAPY[] = [$now, $JSON["APY"][$now]["MN"], $JSON["APY"][$now]["Evo"]];
+				$encoded = json_encode($historiqueAPY);
+				rewind($handle);
+				if (!ftruncate($handle, 0) || fwrite($handle, $encoded) !== strlen($encoded))
+					error_log("Dash Yield: history recording impossible");
+			}
 		}
+		flock($handle, LOCK_UN);
 	}
 	fclose($handle);
 }
@@ -201,7 +206,7 @@ if (file_exists("cache/APYhistory.json") and is_numeric($JSON["APY"][$now]["MN"]
 
 // Earnings calculation + simulation over 365 days using XKCD's function  ==================================
 
-$dashPriceUSD = $JSON["lastPrices"]["USD"]["current"];
+$dashPriceUSD = $JSON["lastPrices"]["USD"]["current"] ?? 0;
 
 foreach ($collateral as $type => $amount) {
 	// Calculation of annual & monthly income for a MN & an Evo
@@ -209,21 +214,25 @@ foreach ($collateral as $type => $amount) {
 	$JSON["rewards"]["monthly"][$type]["DASH"] = round($JSON["rewards"]["yearly"][$type]["DASH"] / 12, 8);
 	foreach (array_keys($fiatcurrencies) as $fiatcurrency) {
 		$currentfiat = strtoupper($fiatcurrency); 
-		$rate = $JSON["lastPrices"]["conversion_rates"]["now"][$currentfiat] ?? 1.0;
+		$rate = ($currentfiat == "USD") ? 1.0 : ($JSON["lastPrices"]["conversion_rates"]["now"][$currentfiat] ?? null);
+		if ($rate === null)
+			continue;
 		$JSON["rewards"]["yearly"][$type][$currentfiat] = round($JSON["rewards"]["yearly"][$type]["DASH"] * $dashPriceUSD * $rate, 0);
 		$JSON["rewards"]["monthly"][$type][$currentfiat] = round($JSON["rewards"]["yearly"][$type][$currentfiat] / 12, 0);
 	}
 	
 	// Simulations over the previous 365 days
-	$dashPrice365d = $JSON["lastPrices"]["USD"]["365d"];
+	$dashPrice365d = $JSON["lastPrices"]["USD"]["365d"] ?? 0;
 	foreach (array_keys($fiatcurrencies) as $fiatcurrency) {
 		$currentfiat = strtoupper($fiatcurrency); 
-		$rate = $JSON["lastPrices"]["conversion_rates"]["now"][$currentfiat] ?? 1.0;
+		$rate = ($currentfiat == "USD") ? 1.0 : ($JSON["lastPrices"]["conversion_rates"]["now"][$currentfiat] ?? null);
+		$pastRate = ($currentfiat == "USD") ? 1.0 : ($JSON["lastPrices"]["conversion_rates"]["one-year-ago"][$currentfiat] ?? null);
+		if ($rate === null || $pastRate === null)
+			continue;
 
-		$historiqueAPY = json_decode(file_get_contents("cache/APYhistory.json"), true);
 		$rewardspast365d = calculateInterestAndAPY($historiqueAPY, ($now - (365 * 24 * 60 * 60)), $now, $type, $collateral[$type]);
 				
-		$JSON["simulationpast365d"]["collateralpricepast365d"][$type][$currentfiat] = round($amount * $dashPrice365d * $rate, 0);
+		$JSON["simulationpast365d"]["collateralpricepast365d"][$type][$currentfiat] = round($amount * $dashPrice365d * $pastRate, 0);
 		$JSON["simulationpast365d"]["rewardspast365d"][$type]["APY365d"] = round($rewardspast365d["apy"], 1);
 		$JSON["simulationpast365d"]["rewardspast365d"][$type]["DASH365d"] = round($rewardspast365d["interest"], 1);
 		$JSON["simulationpast365d"]["rewardspast365d"][$type][$fiatcurrency] = round($rewardspast365d["interest"] * $dashPriceUSD * $rate, 0);
