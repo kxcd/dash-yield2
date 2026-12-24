@@ -16,16 +16,17 @@ Source code to:[Dash-rewards-masternode-Evonode-earnings](https://mnowatch.org/D
     // CoinGecko API limit (demo mode with API key in config.php) : 30 calls/minutes, 10000 calls/months = about 1 call every 5 min.
 
 
-    $ExchangeRateAPIKey = ""; // free plan ExchangeRate-API.com
-    $hoursExchangeRate = 12;  // hours triggering ExchangeRate-API call (should be enough)
+    $hoursExchangeRate = 12;  // hours between Frankfurter.dev exchange rate updates
 
-    $development=true;
+    $development_mode = false;
 
 
 
 
 ## Installation
 
-Copy files to location, requires PHP and cURL enabled, requires access to a synced Dashd daemon.
+Copy files to location. Requires PHP 8 with the cURL and intl extensions, `exec()` enabled, and access to a synced Dashd daemon.
+
+The web server user must be able to create and write the `cache/` folder.
 
 

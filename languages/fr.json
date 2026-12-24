@@ -68,5 +68,6 @@
   "daymode": "jour",
   "timescale": "échelle de temps",
   "yearly": "annuelle",
-  "monthly": "mensuelle"
+  "monthly": "mensuelle",
+  "partial-history": "Historique d’APY disponible : ### jours seulement. Les chiffres ci-dessous ne couvrent donc pas une année complète."
 }

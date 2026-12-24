@@ -68,5 +68,6 @@
   "daymode": "dzień",
   "timescale": "skala czasowa",
   "yearly": "rocznie",
-  "monthly": "miesięczny"
+  "monthly": "miesięczny",
+  "partial-history": "Dostępna historia APY (w dniach): tylko ###. Poniższe dane nie obejmują więc pełnego roku."
 }
