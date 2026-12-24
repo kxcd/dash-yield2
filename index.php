@@ -133,7 +133,7 @@ if (isset($_GET["fiat"]) and in_array($_GET["fiat"], array_keys($fiatcurrencies)
 		"path"     => "/",
 		"samesite" => "Lax",
 	]);
-} elseif (!is_private_ip($_SERVER["REMOTE_ADDR"])) { // if public IP is known, let's try to find its country, hence currency
+} elseif (!isset($fiatcurrencies[$_COOKIE["fiat"] ?? ""]) && !is_private_ip($_SERVER["REMOTE_ADDR"])) { // if public IP is known, let's try to find its country, hence currency
 	$IPAPI = disguise_curl("https://ipapi.co/" . $ip . "/country/");
 	if ($IPAPI !== false) {
 		$country_code = strtoupper(trim($IPAPI));
@@ -159,14 +159,13 @@ $lang = "en"; // default
 
 // Detection through Accept-Language (low priority : smashed by cookie or GET)
 if (isset($_SERVER["HTTP_ACCEPT_LANGUAGE"]) and !isset($_COOKIE["lang"]) and !isset($_GET["lang"])) {
-	$code = parse_accept_language($_SERVER["HTTP_ACCEPT_LANGUAGE"]);
-	$range = $code[0]['range']; // ex: "fr-FR" ou "fr"
-	if (array_key_exists($range, $langnames)) {
-		$lang = $range;
-	} else {
-		$base = strtolower(explode("-", $range)[0]);
+	foreach (parse_accept_language($_SERVER["HTTP_ACCEPT_LANGUAGE"]) as $code) {
+		if ($code['q'] <= 0)
+			continue;
+		$base = explode("-", $code['range'])[0]; // ex: "fr-fr" => "fr"
 		if (array_key_exists($base, $langnames)) {
 			$lang = $base;
+			break;
 		}
 	}
 }
@@ -232,15 +231,20 @@ if (!is_array($data))
 	die("Invalid JSON response (1)");
 
 $APY = reset($data["APY"]);
-$currentUSDprice[$fiat] = $data["lastPrices"]["conversion_rates"]["now"][$fiat];
-$past365USDprice[$fiat] = $data["lastPrices"]["conversion_rates"]["one-year-ago"][$fiat];
-$currentprice[$fiat] = round($data["lastPrices"]["USD"]["current"] * $currentUSDprice[$fiat], 2);
-$past365dprice[$fiat] = round($data["lastPrices"]["USD"]["365d"] * $past365USDprice[$fiat], 2);
+$rates = $data["lastPrices"]["conversion_rates"] ?? [];
+if ($fiat != "USD" && !isset($rates["now"][$fiat], $rates["one-year-ago"][$fiat])) { // no rate: show USD
+	$fiatoptions = str_replace(array(" selected", "value=\"USD\" "), array("", "value=\"USD\"  selected"), $fiatoptions);
+	$fiat = "USD";
+}
+$currentUSDprice[$fiat] = ($fiat == "USD") ? 1 : $rates["now"][$fiat];
+$past365USDprice[$fiat] = ($fiat == "USD") ? 1 : $rates["one-year-ago"][$fiat];
+$currentprice[$fiat] = round(($data["lastPrices"]["USD"]["current"] ?? 0) * $currentUSDprice[$fiat], 2);
+$past365dprice[$fiat] = round(($data["lastPrices"]["USD"]["365d"] ?? 0) * $past365USDprice[$fiat], 2);
 $fmt_date = new IntlDateFormatter($lang, IntlDateFormatter::LONG, IntlDateFormatter::NONE, date_default_timezone_get(), IntlDateFormatter::GREGORIAN, "d MMMM yyyy");
-$daysago365 = $fmt_date->format($data["lastPrices"]["USD"]["time"]["timestamp"] - (365 * 24 * 60 * 60));
+$daysago365 = $fmt_date->format(($data["lastPrices"]["USD"]["time"]["timestamp"] ?? time()) - (365 * 24 * 60 * 60));
 
 // Check if CoinGecko sent the price
-if ((int) $data["lastPrices"]["USD"]["current"] <= 0)
+if (($data["lastPrices"]["USD"]["current"] ?? 0) <= 0)
 	$pricealert = "<div class=\"pricealert\">" . $UItext["price-alert"] . "</div>";
 else
 	$pricealert = "";
@@ -410,7 +414,7 @@ foreach ($collateralvalue as $type => $stuff) {
 			<h2 hidden>Price</h2>
 			<div class="subtitle">
 				<span class="bold">📊</span>&nbsp;&nbsp;<?php echo $UItext["market-price"]; ?>
-				<div class="bubble" data-tippy-content="<?php echo $UItext["provided-CoinGecko"]; ?>, <?php echo $fmt->format($data["lastPrices"]["USD"]["time"]["timestamp"]); ?>.<br>(<?php echo $UItext["provided-Frankfurter"]; ?>, <?php echo $fmt->format($data["lastPrices"]["conversion_rates"]["now"]["time"]["timestamp"]); ?>.)">
+				<div class="bubble" data-tippy-content="<?php echo $UItext["provided-CoinGecko"]; ?>, <?php echo $fmt->format($data["lastPrices"]["USD"]["time"]["timestamp"] ?? time()); ?>.<br>(<?php echo $UItext["provided-Frankfurter"]; ?>, <?php echo $fmt->format($data["lastPrices"]["conversion_rates"]["now"]["time"]["timestamp"] ?? time()); ?>.)">
 					<?php echo $UItext["today"]; ?> <span class="info">ℹ️</span>
 				</div>
 			</div>
