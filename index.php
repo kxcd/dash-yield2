@@ -20,44 +20,31 @@ function is_private_ip(string $ip): bool {
 	return !filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE);
 }
 
-function disguise_curl(string $url):string|false {
-	$curl = curl_init();
-	// Setup headers - I used the same headers from Firefox version 2.0.0.6
-	// below was split up because php.net said the line was too long. :/
-	$header[0] = "Accept: text/xml,application/xml,application/xhtml+xml,";
-	$header[0] .= "text/html;q=0.9,text/plain;q=0.8,image/png,*/*;q=0.5";
-	$header[] = "Cache-Control: max-age=0";
-	$header[] = "Connection: keep-alive";
-	$header[] = "Keep-Alive: 300";
-	$header[] = "Accept-Charset: ISO-8859-1,utf-8;q=0.7,*;q=0.7";
-	$header[] = "Accept-Language: en-us,en;q=0.5";
-	$header[] = "Pragma: "; // browsers keep this blank.
-
-	curl_setopt($curl, CURLOPT_URL, $url);
-	curl_setopt($curl, CURLOPT_USERAGENT, 'Googlebot/2.1 (+http://www.google.com/bot.html)');
-	curl_setopt($curl, CURLOPT_HTTPHEADER, $header);
-	curl_setopt($curl, CURLOPT_REFERER, 'http://www.google.com');
-	curl_setopt($curl, CURLOPT_ENCODING, 'gzip,deflate');
-	curl_setopt($curl, CURLOPT_AUTOREFERER, true);
-	curl_setopt($curl, CURLOPT_RETURNTRANSFER, 1);
-	curl_setopt($curl, CURLOPT_TIMEOUT, 10);
-
-	$html = curl_exec($curl); // execute the curl command
-	$httpCode = curl_getinfo($curl, CURLINFO_HTTP_CODE);
-	$curlError = curl_errno($curl);
-	curl_close($curl); // close the connection
-	if ($curlError !== 0 || $httpCode !== 200)
-		return false;
-	return $html; // and finally, return $html if not FALSE
+// Visitor's public IP, or null. Request headers can be faked, so one is only
+// read when the site owner names it in $trustedIpHeader (see configs/config.php)
+function client_ip(string $trustedHeader): ?string {
+	$value = ($trustedHeader !== "" && !empty($_SERVER[$trustedHeader]))
+		? $_SERVER[$trustedHeader] : ($_SERVER["REMOTE_ADDR"] ?? "");
+	$list = explode(",", $value);
+	$ip = trim(end($list)); // the last entry is the one added by the proxy
+	return is_private_ip($ip) ? null : $ip;
 }
 
-// Determine IP in case accessing from behind Cloudflare.
-if (!empty($_SERVER['HTTP_CLIENT_IP'])) {
-	$ip = $_SERVER['HTTP_CLIENT_IP'];
-} elseif (!empty($_SERVER['HTTP_X_FORWARDED_FOR'])) {
-	$ip = $_SERVER['HTTP_X_FORWARDED_FOR'];
-} else {
-	$ip = $_SERVER['REMOTE_ADDR'];
+function country_of_ip(string $ip): ?string {
+	$curl = curl_init("https://ipapi.co/" . rawurlencode($ip) . "/country/");
+	curl_setopt_array($curl, [
+		CURLOPT_RETURNTRANSFER => true,
+		CURLOPT_USERAGENT      => "DashYield/1.0",
+		CURLOPT_CONNECTTIMEOUT => 2,
+		CURLOPT_TIMEOUT        => 3,
+	]);
+	$body = curl_exec($curl);
+	$httpCode = curl_getinfo($curl, CURLINFO_HTTP_CODE);
+	curl_close($curl);
+	if ($body === false || $httpCode !== 200)
+		return null;
+	$code = strtoupper(trim($body));
+	return preg_match('/^[A-Z]{2}$/', $code) ? $code : null;
 }
 
 /**
@@ -133,17 +120,18 @@ if (isset($_GET["fiat"]) and in_array($_GET["fiat"], array_keys($fiatcurrencies)
 		"path"     => "/",
 		"samesite" => "Lax",
 	]);
-} elseif (!isset($fiatcurrencies[$_COOKIE["fiat"] ?? ""]) && !is_private_ip($_SERVER["REMOTE_ADDR"])) { // if public IP is known, let's try to find its country, hence currency
-	$IPAPI = disguise_curl("https://ipapi.co/" . $ip . "/country/");
-	if ($IPAPI !== false) {
-		$country_code = strtoupper(trim($IPAPI));
-		if (preg_match('/^[A-Z]{2}$/', $country_code) && isset($country_currency[$country_code])) {
-			$candidate = $country_currency[$country_code];
-			if (isset($fiatcurrencies[$candidate])) {
-				$fiat = $candidate;
-			}
-		}
-	}
+} elseif (!isset($fiatcurrencies[$_COOKIE["fiat"] ?? ""]) && ($ip = client_ip($trustedIpHeader)) !== null) {
+	// No saved choice: find the visitor's country, hence currency
+	$country_code = country_of_ip($ip);
+	$candidate = $country_currency[$country_code ?? ""] ?? "USD";
+	if (isset($fiatcurrencies[$candidate]))
+		$fiat = $candidate;
+	// Remember the answer so ipapi isn't called on every view (1 day if the lookup failed)
+	setcookie("fiat", $fiat, [
+		"expires"  => time() + 60 * 60 * 24 * ($country_code === null ? 1 : 365),
+		"path"     => "/",
+		"samesite" => "Lax",
+	]);
 }
 
 $fiatselected = array_fill_keys(array_keys($fiatcurrencies), "");
@@ -650,7 +638,7 @@ foreach ($collateralvalue as $type => $stuff) {
 		toggle.addEventListener('click', function () {
 			setTheme(root.dataset.theme === 'dark' ? 'light' : 'dark', true);
 		});
-	}console.log(toggle);
+	}
 })();
 
 

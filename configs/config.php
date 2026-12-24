@@ -2,6 +2,11 @@
 
 require ".config-compute.php";
 
+// Behind a proxy or CDN, name the header that carries the visitor's IP.
+// Cloudflare: "HTTP_CF_CONNECTING_IP". Another reverse proxy: "HTTP_X_FORWARDED_FOR".
+// Leave empty if visitors connect directly to this server.
+$trustedIpHeader = "";
+
 // Fiat currencies (ordered by world volume)
 $fiatcurrencies = array(
 	"USD" => array("symbol" => "$",    "name" => "US dollar"),
