@@ -3,13 +3,13 @@
   "short_name": "Dash Yield",
   "icons": [
     {
-      "src": "/images/favicons/favicon-192-new.png",
+      "src": "images/favicons/favicon-192-new.png",
       "sizes": "192x192",
       "type": "image/png",
       "purpose": "maskable"
     },
     {
-      "src": "/images/favicons/favicon-1200.png",
+      "src": "images/favicons/favicon-1200.png",
       "sizes": "1200x1200",
       "type": "image/png",
       "purpose": "maskable"

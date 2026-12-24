@@ -58,6 +58,9 @@ function partial(fieldId, timescale = "yearly") {
 	if (refusalCount[fieldId] === undefined)
 	refusalCount[fieldId] = 0;
 	
+	if (rawValue === '') // let the visitor clear the box and retype
+		return;
+
 	const isValid = rawValue !== '' && Number.isInteger(value) && value >= min;
 	if (!isValid) {
 		refusalCount[fieldId]++;
@@ -106,45 +109,41 @@ document.addEventListener("DOMContentLoaded", () => {
 			return;
 		const stepValue = Number(input.placeholder); // 1000 for MN, 4000 for Evo
 		const subStep = (id === 'coll-MN') ? 125 : stepValue; // only MNs
-		let lastValue = Number(input.value);
+		const field = id.replace('coll-', '');
 		// 1 : up/down arrow on keyboard
 		input.addEventListener('keydown', (e) => {
-			let currentValue = Number(input.value) || 0;
-			if (e.key === 'ArrowUp') {
-				e.preventDefault();
-				const increment = (currentValue < stepValue) ? subStep : stepValue;
-				let newValue = Math.ceil((currentValue + 0.1) / increment) * increment;
-				input.value = newValue;
-				input.dispatchEvent(new Event('input'));
-			} else if (e.key === 'ArrowDown') {
-				e.preventDefault();
-				const increment = (currentValue <= stepValue) ? subStep : stepValue;
-				let newValue = Math.floor((currentValue - 0.1) / increment) * increment;
-				input.value = Math.max(Number(input.min) || 1, newValue);
-
-				input.dispatchEvent(new Event('input'));
-			}
+			if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')
+				return;
+			e.preventDefault();
+			const currentValue = Number(input.value || input.dataset.lastValid);
+			input.value = nextStep(input, currentValue, e.key === 'ArrowUp', stepValue, subStep);
+			partial(field, timescale);
 		});
-		// 2 : browser arrows clicked
+		// 2 : typing, pasting, or browser arrows clicked
 		input.addEventListener('input', (e) => {
-			if (e.inputType !== 'insertText' && e.inputType !== 'deleteContentBackward') {
-				let currentValue = Number(input.value) || 0;
-				if (currentValue > lastValue) {
-					const increment = (lastValue < stepValue) ? subStep : stepValue;
-					let newValue = Math.ceil((lastValue + 0.1) / increment) * increment;
-					input.value = newValue;
-				} 
-				else if (currentValue < lastValue) {
-					const increment = (lastValue <= stepValue) ? subStep : stepValue;
-					let newValue = Math.floor((lastValue - 0.1) / increment) * increment;
-					input.value = Math.max(Number(input.min) || 1, newValue);
-				}
-				partial(id.replace('coll-', ''), timescale); 
-			}
-			lastValue = Number(input.value);
+			// Spinner clicks have no inputType (Chrome) or "insertReplacementText" (Firefox)
+			const spinner = !e.inputType || e.inputType === 'insertReplacementText';
+			const previous = Number(input.dataset.lastValid);
+			const currentValue = Number(input.value);
+			if (spinner && input.value !== '' && currentValue !== previous)
+				input.value = nextStep(input, previous, currentValue > previous, stepValue, subStep);
+			partial(field, timescale);
+		});
+		// an empty box gets its last value back when the visitor leaves it
+		input.addEventListener('blur', () => {
+			if (input.value === '')
+				input.value = input.dataset.lastValid;
 		});
 	});
 });
+
+// Next value up or down: steps of 125 below 1000 (MN), then full collaterals
+function nextStep(input, from, up, stepValue, subStep) {
+	const increment = (up ? from < stepValue : from <= stepValue) ? subStep : stepValue;
+	const next = up ? Math.ceil((from + 0.1) / increment) * increment
+		: Math.floor((from - 0.1) / increment) * increment;
+	return Math.max(Number(input.min) || 1, next);
+}
 
 
 // Example of a 125D collateral

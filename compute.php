@@ -44,7 +44,9 @@ function dash_rpc(string $method, array $params = []):array|int|bool {
 		CURLOPT_HTTPAUTH       => CURLAUTH_BASIC,
 		CURLOPT_USERPWD        => "$userDC:$passwordDC",
 		CURLOPT_POSTFIELDS     => $payload,
-		CURLOPT_HTTPHEADER     => ['Content-Type: application/json']
+		CURLOPT_HTTPHEADER     => ['Content-Type: application/json'],
+		CURLOPT_CONNECTTIMEOUT => 5,
+		CURLOPT_TIMEOUT        => 15,
 	]);
 	$response = curl_exec($ch);
 	if ($response === false) {
@@ -53,6 +55,9 @@ function dash_rpc(string $method, array $params = []):array|int|bool {
 	$data = json_decode($response, true);
 	if (isset($data['error']) && $data['error'] !== null) {
 		throw new Exception('RPC Error: ' . json_encode($data['error']));
+	}
+	if (!isset($data['result'])) {
+		throw new Exception('RPC: empty or invalid response, HTTP ' . curl_getinfo($ch, CURLINFO_HTTP_CODE));
 	}
 	return $data['result'];
 }
@@ -87,7 +92,7 @@ if ($file_exists) {
 		$data_temp = json_decode($rawContent, true);
 		if ($data_temp !== null) {
 			$JSON["lastPrices"] = $data_temp;
-			$JSON["lastPrices"]["status"][] = "JSON read";
+			$JSON["lastPrices"]["status"] = ["JSON read"]; // do not accumulate
 		} else {
 			$JSON["lastPrices"] = [];
 			$JSON["lastPrices"]["status"][] = "JSON corrupted, trying to refresh";
@@ -102,7 +107,12 @@ if ($needs_initial_fetch ||
 	($now - $JSON["lastPrices"]["USD"]["time"]["timestamp"]) > ($minutesCoinGecko * 60))) {
 	$needs_price_update = true;
 }
+// After an attempt, successful or not, wait before calling CoinGecko again
+if ($now - ($JSON["lastPrices"]["USD"]["last_attempt"] ?? 0) < $minutesCoinGecko * 60)
+	$needs_price_update = false;
 if ($needs_price_update) {
+	$JSON["lastPrices"]["USD"]["last_attempt"] = $now;
+	$JSON["lastPrices"]["USD"]["status"] = [];
 	$JSON["lastPrices"]["USD"]["source"] = "CoinGecko";
 	try {
 		$data = http_get_json("https://api.coingecko.com/api/v3/coins/dash/market_chart?vs_currency=usd&days=365&x_cg_demo_api_key=" . $CoinGeckoAPIkey);
@@ -171,8 +181,15 @@ if ($needs_price_update || $needs_exchange_update) {
 	
 // Calculation of the two ROIs (APYs) using XKCD's function ==================================
 
-$MNcount = dash_rpc("masternode count");
-$nbblocs = (int) dash_rpc('getblockcount');
+try {
+	$MNcount = dash_rpc("masternode count");
+	$nbblocs = (int) dash_rpc('getblockcount');
+} catch (Exception $e) {
+	error_log("Dash Yield: " . $e->getMessage());
+	http_response_code(503);
+	echo json_encode(["error" => "Dash node unavailable"]);
+	exit(1);
+}
 // The JSON structure in the line below is to prepare a possible APY history in the JSON results, somehow, I don't know when nor why - just to get ready
 $JSON["APY"][$now] = getMnApy((int) $MNcount["detailed"]["evo"]["enabled"], (int) $MNcount["detailed"]["regular"]["enabled"], getMnReward($nbblocs));
 
@@ -203,6 +220,10 @@ if (!$handle) {
 	fclose($handle);
 }
 
+
+// Days of the past year actually covered by the history
+$first = $historiqueAPY ? min(array_column($historiqueAPY, 0)) : $now;
+$JSON["simulationpast365d"]["history_days"] = min(365, intdiv($now - $first, 24 * 60 * 60));
 
 // Earnings calculation + simulation over 365 days using XKCD's function  ==================================
 

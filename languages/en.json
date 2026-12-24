@@ -68,5 +68,6 @@
   "daymode": "day",
   "timescale": "time scale",
   "yearly": "yearly",
-  "monthly": "monthly"
+  "monthly": "monthly",
+  "partial-history": "Only ### days of APY history are available, so the figures below do not cover a full year."
 }

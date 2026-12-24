@@ -229,8 +229,15 @@ else
 $data=json_decode(exec('php compute.php'),true);
 if (!is_array($data))
 	die("Invalid JSON response (1)");
+if (isset($data["error"])) {
+	http_response_code(503);
+	die(htmlspecialchars($data["error"]) . ", please try again later.");
+}
 
 $APY = reset($data["APY"]);
+// Public folder of the page, without query string or "index.php"
+$path = preg_replace('~[^/]*$~', '', strtok($_SERVER["REQUEST_URI"], "?"));
+$baseUrl = htmlspecialchars("https://" . $_SERVER["HTTP_HOST"] . $path, ENT_QUOTES);
 $rates = $data["lastPrices"]["conversion_rates"] ?? [];
 if ($fiat != "USD" && !isset($rates["now"][$fiat], $rates["one-year-ago"][$fiat])) { // no rate: show USD
 	$fiatoptions = str_replace(array(" selected", "value=\"USD\" "), array("", "value=\"USD\"  selected"), $fiatoptions);
@@ -277,8 +284,8 @@ foreach ($collateralvalue as $type => $stuff) {
 		<meta name="description" content="Dash Yield is a calculator for Dash masternodes and Evonodes earnings. Enter your settings and get yield estimates in real time.">
 		<meta name="theme-color" content="#008de4">
 		<meta property="og:title" content="Dash Yield - masternodes and Evonodes earnings">
-		<meta property="og:url" content="https://<?php echo $_SERVER["HTTP_HOST"] . $_SERVER["REQUEST_URI"]; ?>">
-		<meta property="og:image" content="https://<?php echo $_SERVER["HTTP_HOST"] . $_SERVER["REQUEST_URI"]; ?>images/favicons/favicon-1200.png">
+		<meta property="og:url" content="<?php echo $baseUrl; ?>">
+		<meta property="og:image" content="<?php echo $baseUrl; ?>images/favicons/favicon-1200.png">
 		<meta property="og:type" content="website">
 		<meta property="og:site_name" content="Dash Yield - masternodes and Evonodes earnings">
 		<meta property="og:description" content="Dash Yield is a calculator for Dash masternodes and Evonodes earnings. Enter your settings and get yield estimates in real time.">
@@ -286,13 +293,13 @@ foreach ($collateralvalue as $type => $stuff) {
 		<meta name="twitter:card" content="summary_large_image">
 		<meta name="twitter:title" content="Dash Yield - masternodes and Evonodes earnings">
 		<meta name="twitter:description" content="Dash Yield is a calculator for Dash masternodes and Evonodes earnings. Enter your settings and get yield estimates in real time.">
-		<meta name="twitter:image" content="https://<?php echo $_SERVER["HTTP_HOST"] . $_SERVER["REQUEST_URI"]; ?>images/favicons/favicon-1200.png">
+		<meta name="twitter:image" content="<?php echo $baseUrl; ?>images/favicons/favicon-1200.png">
 		<link rel="icon" href="favicon.ico">
 		<link rel="icon" href="images/favicons/favicon-32.png" sizes="32x32">
 		<link rel="icon" href="images/favicons/favicon-128-new.png" sizes="128x128">
 		<link rel="icon" href="images/favicons/favicon-192-new.png" sizes="192x192">
 		<!-- Android -->
-		<link rel="manifest" href="https://<?php echo $_SERVER["HTTP_HOST"] . $_SERVER["REQUEST_URI"]; ?>site.webmanifest">
+		<link rel="manifest" href="site.webmanifest">
 		<!-- iOS -->
 		<link rel="apple-touch-icon" href="images/favicons/favicon-128-new.png" sizes="128x128">
 		<link rel="apple-touch-icon" href="images/favicons/favicon-192-new.png" sizes="192x192">
@@ -442,7 +449,7 @@ foreach ($collateralvalue as $type => $stuff) {
 					<div class="node-title">
 						<span class="bold"><b><span id="MN-number">1</span> Masternode</b></span>
 						<span class="node-setting" data-tippy-content="<?php echo $UItext["MN-collateral-edit"]; ?>" data-tippy-placement="bottom"><?php echo $UItext["collateral"]; ?> <img alt="Đ" src="images/black-d-250.png" class="D dash-logo">
-							<input id="coll-MN" type="number" value="1000" min="1" step="any" placeholder="1000" data-last-valid="1000" class="partial" onInput="partial('MN', '<?php echo $timescale; ?>');">
+							<input id="coll-MN" type="number" value="1000" min="1" step="any" placeholder="1000" data-last-valid="1000" class="partial">
 							<span class="info">ℹ️</span>
 						</span>
 					</div>
@@ -473,7 +480,7 @@ foreach ($collateralvalue as $type => $stuff) {
 					<div class="node-title">
 						<span class="bold"><b><span id="Evo-number">1</span> Evonode</b></span>
 						<span class="node-setting" data-tippy-content="<?php echo $UItext["Evo-collateral-edit"]; ?>" data-tippy-placement="bottom"><?php echo $UItext["collateral"]; ?> <img alt="Đ" src="images/black-d-250.png" class="D dash-logo">
-							<input id="coll-Evo" type="number" value="4000" min="1" step="any" placeholder="4000" data-last-valid="4000" class="partial" onInput="partial('Evo', '<?php echo $timescale; ?>');">
+							<input id="coll-Evo" type="number" value="4000" min="1" step="any" placeholder="4000" data-last-valid="4000" class="partial">
 							<span class="info">ℹ️</span>
 						</span>
 					</div>
@@ -512,6 +519,9 @@ foreach ($collateralvalue as $type => $stuff) {
 				<div class="bubble" data-tippy-content="<?php echo $UItext["way-to-estimate"]; ?>">
 					<span class="info">ℹ️</span>
 				</div>
+<?php if ($data["simulationpast365d"]["history_days"] < 364): ?>
+			<p><?php echo str_replace("###", (string)$data["simulationpast365d"]["history_days"], $UItext["partial-history"]); ?></p>
+<?php endif; ?>
 			</div>
 
 			<!-- 1 Masternode ============ -->
