@@ -228,7 +228,7 @@ else
 
 $data=json_decode(exec('php compute.php'),true);
 if (!is_array($data))
-	die("Invalid JSON response (1)");
+	die("Invalid JSON response (compute.php)");
 if (isset($data["error"])) {
 	http_response_code(503);
 	die(htmlspecialchars($data["error"]) . ", please try again later.");

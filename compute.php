@@ -16,16 +16,16 @@ function http_get_json(string $url): array {
 	]);
 	$resp = curl_exec($ch);
 	if ($resp === false) {
-		throw new Exception("cURL error (1) : " . curl_error($ch));
+		throw new Exception("cURL error (http_get_json) : " . curl_error($ch));
 	}
 	$httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
 	curl_close($ch);
 	if ($httpCode !== 200) {
-		throw new Exception("HTTP error (3) : " . $httpCode);
+		throw new Exception("HTTP error (http_get_json) : " . $httpCode);
 	}
 	$json = json_decode($resp, true);
 	if ($json === null) {
-		throw new Exception("Invalid JSON response (2) : " . substr($resp, 0, 200));
+		throw new Exception("Invalid JSON response (http_get_json) : " . substr($resp, 0, 200));
 	}
 	return $json;
 }
@@ -50,7 +50,7 @@ function dash_rpc(string $method, array $params = []):array|int|bool {
 	]);
 	$response = curl_exec($ch);
 	if ($response === false) {
-		throw new Exception('cURL error (2) : ' . curl_error($ch));
+		throw new Exception('cURL error (dash_rpc) : ' . curl_error($ch));
 	}
 	$data = json_decode($response, true);
 	if (isset($data['error']) && $data['error'] !== null) {
